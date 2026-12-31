@@ -14,6 +14,7 @@ public interface AnomalyAlertService {
     Optional<AnomalyAlert> getAlertById(Long id);
     List<AnomalyAlert> getAllAlerts();
     List<AnomalyAlert> getUnprocessedAlerts();
+    List<AnomalyAlert> getProcessedAlerts();
     List<AnomalyAlert> getAlertsByStudentId(String studentId);
     List<AnomalyAlert> getAlertsByTimeRange(LocalDateTime start, LocalDateTime end);
     List<AnomalyAlert> getAlertsByLevel(String level);

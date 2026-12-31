@@ -7,7 +7,12 @@ import lombok.AllArgsConstructor;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "anomaly_alert")
+@Table(name = "anomaly_alert", indexes = {
+    @Index(name = "idx_alert_time", columnList = "alert_time"),
+    @Index(name = "idx_alert_processed", columnList = "processed"),
+    @Index(name = "idx_alert_student_time", columnList = "student_id, alert_time"),
+    @Index(name = "idx_alert_level_processed", columnList = "alert_level, processed")
+})
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
@@ -26,13 +31,13 @@ public class AnomalyAlert {
     @Column(length = 50)
     private String className;
 
-    @Column(length = 50)
+    @Column(length = 200)
     private String alertType;
 
     @Column(nullable = false)
     private String alertLevel;
 
-    @Column
+    @Column(length = 500)
     private String alertMessage;
 
     @Column
@@ -60,6 +65,8 @@ public class AnomalyAlert {
 
     @PrePersist
     protected void onCreate() {
-        alertTime = LocalDateTime.now();
+        if (alertTime == null) {
+            alertTime = LocalDateTime.now();
+        }
     }
 }

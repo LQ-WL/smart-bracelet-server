@@ -1,6 +1,9 @@
 package org.example.repository;
 
 import org.example.entity.ClassInfo;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -15,6 +18,11 @@ public interface ClassInfoRepository extends JpaRepository<ClassInfo, Long> {
     List<ClassInfo> findByGradeAndSchoolIdAndEnabledTrue(String grade, Long schoolId);
     Optional<ClassInfo> findByClassNameAndSchoolId(String className, Long schoolId);
     Optional<ClassInfo> findByClassName(String className);
+
+    long countBySchoolIdAndEnabledTrue(Long schoolId);
+
+    @EntityGraph(attributePaths = "school")
+    Page<ClassInfo> findByEnabledTrue(Pageable pageable);
 
     @Query("SELECT c FROM ClassInfo c WHERE c.school.id = :schoolId AND c.enabled = true")
     List<ClassInfo> findAllEnabledBySchoolId(@Param("schoolId") Long schoolId);

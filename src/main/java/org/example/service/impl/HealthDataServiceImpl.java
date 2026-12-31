@@ -4,9 +4,11 @@ import org.example.dto.BraceletDataDTO;
 import org.example.entity.AnomalyAlert;
 import org.example.entity.Device;
 import org.example.entity.HealthData;
+import org.example.entity.Student;
 import org.example.repository.AnomalyAlertRepository;
 import org.example.repository.DeviceRepository;
 import org.example.repository.HealthDataRepository;
+import org.example.repository.StudentRepository;
 import org.example.service.HealthDataService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,13 +36,19 @@ public class HealthDataServiceImpl implements HealthDataService {
     @Autowired
     private AnomalyAlertRepository anomalyAlertRepository;
 
+    @Autowired
+    private StudentRepository studentRepository;
+
     @Override
     public HealthData processBraceletData(BraceletDataDTO dataDTO) {
         log.debug("处理手环数据, 设备ID: {}, 学号: {}", dataDTO.getDeviceId(), dataDTO.getStudentId());
+        Student student = studentRepository.findByStudentId(dataDTO.getStudentId())
+            .orElseThrow(() -> new RuntimeException("学生不存在，无法上传健康数据"));
+
         HealthData healthData = new HealthData();
         healthData.setDeviceId(dataDTO.getDeviceId());
         healthData.setStudentId(dataDTO.getStudentId());
-        healthData.setStudentName(dataDTO.getStudentName());
+        healthData.setStudentName(student.getName());
         healthData.setHeartRate(dataDTO.getHeartRate());
         healthData.setTemperature(dataDTO.getTemperature());
         healthData.setSteps(dataDTO.getSteps());
@@ -59,12 +67,14 @@ public class HealthDataServiceImpl implements HealthDataService {
 
         HealthData saved = healthDataRepository.save(healthData);
 
-        checkAndCreateAnomalyAlerts(saved);
+        checkAndCreateAnomalyAlerts(saved, student);
 
         Optional<Device> deviceOpt = deviceRepository.findByDeviceId(dataDTO.getDeviceId());
         if (deviceOpt.isPresent()) {
             Device device = deviceOpt.get();
-            device.setBattery(dataDTO.getBattery());
+            if (dataDTO.getBattery() != null) {
+                device.setBattery(dataDTO.getBattery());
+            }
             device.setLastOnlineTime(LocalDateTime.now());
             device.setStatus("ONLINE");
             deviceRepository.save(device);
@@ -73,7 +83,7 @@ public class HealthDataServiceImpl implements HealthDataService {
         return saved;
     }
 
-    private void checkAndCreateAnomalyAlerts(HealthData healthData) {
+    private void checkAndCreateAnomalyAlerts(HealthData healthData, Student student) {
         List<String> anomalies = new ArrayList<>();
         String alertLevel = "LOW";
 
@@ -104,35 +114,60 @@ public class HealthDataServiceImpl implements HealthDataService {
         if (!anomalies.isEmpty()) {
             AnomalyAlert alert = new AnomalyAlert();
             alert.setStudentId(healthData.getStudentId());
-            alert.setStudentName(healthData.getStudentName());
-            alert.setAlertType(String.join(", ", anomalies));
+            alert.setStudentName(student.getName());
+            if (student.getClassInfo() != null) {
+                alert.setClassName(student.getClassInfo().getClassName());
+            }
+            List<String> alertTypes = new ArrayList<>();
+            if (healthData.getHeartRate() != null
+                && (healthData.getHeartRate() > 120 || healthData.getHeartRate() < 50)) {
+                alertTypes.add("心率异常");
+            }
+            if (healthData.getTemperature() != null
+                && (healthData.getTemperature() > 37.5 || healthData.getTemperature() < 35.5)) {
+                alertTypes.add("体温异常");
+            }
+            alert.setAlertType(String.join(",", alertTypes));
+            alert.setAlertMessage(String.join("；", anomalies));
             alert.setAlertLevel(alertLevel);
             alert.setHeartRate(healthData.getHeartRate());
             alert.setTemperature(healthData.getTemperature());
-            alert.setAlertTime(LocalDateTime.now());
+            alert.setSteps(healthData.getSteps());
+            alert.setAlertTime(healthData.getDataTime());
             alert.setProcessed(false);
             anomalyAlertRepository.save(alert);
-            log.info("创建异常预警, 学号: {}, 类型: {}, 级别: {}", healthData.getStudentId(), anomalies, alertLevel);
+            log.info("创建异常预警, 学号: {}, 类型: {}, 级别: {}", healthData.getStudentId(), alertTypes, alertLevel);
         }
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Optional<HealthData> getLatestHealthData(String studentId) {
         log.debug("获取学生最新健康数据, 学号: {}", studentId);
-        return healthDataRepository.findLatestByStudentId(studentId);
+        return healthDataRepository.findFirstByStudentIdOrderByDataTimeDesc(studentId);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<HealthData> getStudentHealthData(String studentId) {
         log.debug("获取学生健康数据列表, 学号: {}", studentId);
         return healthDataRepository.findByStudentIdOrderByDataTimeDesc(studentId);
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public List<HealthData> getRecentHealthData(String studentId, Integer limit) {
+        int pageSize = limit == null || limit <= 0 ? 50 : Math.min(limit, 500);
+        log.debug("获取学生最近健康数据, 学号: {}, 数量: {}", studentId, pageSize);
+        return healthDataRepository.findByStudentId(studentId, PageRequest.of(0, pageSize)).getContent();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Map<String, Object> getStudentHealthSummary(String studentId) {
         log.debug("获取学生健康摘要, 学号: {}", studentId);
         Map<String, Object> summary = new HashMap<>();
-        Optional<HealthData> latest = healthDataRepository.findLatestByStudentId(studentId);
+        Optional<HealthData> latest = healthDataRepository.findFirstByStudentIdOrderByDataTimeDesc(studentId);
         if (latest.isPresent()) {
             HealthData data = latest.get();
             summary.put("latestHeartRate", data.getHeartRate());
@@ -146,14 +181,16 @@ public class HealthDataServiceImpl implements HealthDataService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<HealthData> getHealthDataByPage(Integer page, Integer size) {
         log.debug("分页获取健康数据, page: {}, size: {}", page, size);
-        return healthDataRepository.findLatestData(PageRequest.of(page, size));
+        return healthDataRepository.findAllByOrderByDataTimeDesc(PageRequest.of(page, size)).getContent();
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<HealthData> getStudentHealthDataByPage(String studentId, Integer page, Integer size) {
         log.debug("分页获取学生健康数据, 学号: {}, page: {}, size: {}", studentId, page, size);
-        return healthDataRepository.findByStudentIdOrderByDataTimeDesc(studentId);
+        return healthDataRepository.findByStudentId(studentId, PageRequest.of(page, size)).getContent();
     }
 }

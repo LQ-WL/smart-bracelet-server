@@ -1,5 +1,5 @@
-const { createApp, ref, reactive, computed, onMounted, nextTick } = Vue
-const { ElMessage, ElMessageBox, ElLoading, ElPrompt } = ElementPlus
+const { createApp, ref, reactive, computed, onMounted, onUnmounted, nextTick } = Vue
+const { ElMessage, ElMessageBox } = ElementPlus
 
 const apiBaseUrl = '/api'
 
@@ -8,7 +8,7 @@ const app = createApp({
     const isLoggedIn = ref(false)
     const activeMenu = ref('statistics')
     const loading = ref(false)
-    const currentUser = ref({ role: 'admin' })
+    const currentUser = ref({ role: 'admin', name: '' })
 
     const loginForm = reactive({
       username: '',
@@ -32,6 +32,13 @@ const app = createApp({
       return menus.filter(menu => menu.roles.includes(currentUser.value.role))
     })
 
+    const applyUserInfo = (userData) => {
+      isLoggedIn.value = true
+      currentUser.value = userData
+      currentUser.value.name = userData.name || userData.username || '用户'
+      currentUser.value.role = (userData.role || 'admin').toLowerCase()
+    }
+
     const handleLogin = async () => {
       if (!loginForm.username || !loginForm.password) {
         ElMessage.warning('请输入用户名和密码')
@@ -44,15 +51,7 @@ const app = createApp({
           password: loginForm.password
         })
         if (response.data.code === 200) {
-          isLoggedIn.value = true
-          const userData = response.data.data
-          currentUser.value = userData
-          currentUser.value.name = userData.username || userData.name || '用户'
-          if (!currentUser.value.role) {
-            currentUser.value.role = 'admin'
-          } else {
-            currentUser.value.role = currentUser.value.role.toLowerCase()
-          }
+          applyUserInfo(response.data.data)
           ElMessage.success('登录成功')
         } else {
           ElMessage.error(response.data.message || '登录失败')
@@ -68,14 +67,33 @@ const app = createApp({
         confirmButtonText: '确定',
         cancelButtonText: '取消',
         type: 'warning'
-      }).then(() => {
+      }).then(async () => {
+        try {
+          await axios.post(`${apiBaseUrl}/auth/logout`)
+        } catch (e) {
+          console.error(e)
+        }
         isLoggedIn.value = false
+        currentUser.value = { role: 'admin', name: '' }
         loginForm.username = ''
         loginForm.password = ''
         activeMenu.value = 'statistics'
         ElMessage.success('退出成功')
       }).catch(() => {})
     }
+
+    const restoreSession = async () => {
+      try {
+        const response = await axios.get(`${apiBaseUrl}/auth/me`)
+        if (response.data.code === 200) {
+          applyUserInfo(response.data.data)
+        }
+      } catch (e) {
+        isLoggedIn.value = false
+      }
+    }
+
+    onMounted(restoreSession)
 
     return {
       isLoggedIn,
@@ -104,7 +122,7 @@ const app = createApp({
             <el-input v-model="loginForm.username" placeholder="请输入用户名" />
           </el-form-item>
           <el-form-item label="密码">
-            <el-input v-model="loginForm.password" type="password" placeholder="请输入密码" />
+            <el-input v-model="loginForm.password" type="password" placeholder="请输入密码" @keyup.enter="handleLogin" />
           </el-form-item>
           <el-form-item>
             <el-button type="primary" @click="handleLogin" :loading="loading" style="width:100%">登录</el-button>
@@ -112,6 +130,8 @@ const app = createApp({
         </el-form>
         <div class="login-tips">
           <p>测试账号：<code>admin</code> / <code>admin</code></p>
+          <p>教师：<code>teacher</code> / <code>teacher</code></p>
+          <p>学校管理员：<code>school_admin</code> / <code>school123</code></p>
         </div>
       </div>
     </div>
@@ -153,7 +173,7 @@ const app = createApp({
           </div>
         </header>
         <div class="content-body">
-          <StatisticsPanel v-if="activeMenu === 'statistics'" />
+          <StatisticsPanel v-if="activeMenu === 'statistics'" @navigate="activeMenu = $event" />
           <SchoolPanel v-else-if="activeMenu === 'schools'" />
           <ClassPanel v-else-if="activeMenu === 'classes'" />
           <StudentPanel v-else-if="activeMenu === 'students'" />
@@ -177,8 +197,10 @@ app.config.globalProperties.$api.interceptors.response.use(
   response => response,
   error => {
     if (error.response?.status === 401) {
-      ElMessage.error('登录过期，请重新登录')
+      ElMessage.error('登录已过期，请重新登录')
       setTimeout(() => window.location.reload(), 1000)
+    } else if (error.response?.status === 403) {
+      ElMessage.error(error.response?.data?.message || '没有权限执行该操作')
     } else {
       ElMessage.error(error.response?.data?.message || '请求失败')
     }
@@ -207,9 +229,13 @@ const StatisticsPanel = {
       }
     }
 
+    let refreshTimer = null
     onMounted(() => {
       loadStats()
-      setInterval(loadStats, 30000)
+      refreshTimer = setInterval(loadStats, 30000)
+    })
+    onUnmounted(() => {
+      if (refreshTimer) clearInterval(refreshTimer)
     })
 
     const statCards = computed(() => [
@@ -311,9 +337,9 @@ const SchoolPanel = {
           ElMessage.success('删除成功')
           loadSchools()
         } catch (e) {
-          ElMessage.error('删除失败')
+          ElMessage.error(e.response?.data?.message || '删除失败')
         }
-      })
+      }).catch(() => {})
     }
 
     onMounted(loadSchools)
@@ -326,7 +352,7 @@ const SchoolPanel = {
         <h2>🏫 学校管理</h2>
         <el-button type="primary" @click="openAddForm">添加学校</el-button>
       </div>
-      <el-table :data="schools" :loading="loading" border>
+      <el-table :data="schools" v-loading="loading" border>
         <el-table-column prop="name" label="学校名称" />
         <el-table-column prop="address" label="地址" />
         <el-table-column prop="contactPerson" label="联系人" />
@@ -446,9 +472,9 @@ const ClassPanel = {
           ElMessage.success('删除成功')
           loadClasses()
         } catch (e) {
-          ElMessage.error('删除失败')
+          ElMessage.error(e.response?.data?.message || '删除失败')
         }
-      })
+      }).catch(() => {})
     }
 
     onMounted(() => {
@@ -464,7 +490,7 @@ const ClassPanel = {
         <h2>👨‍🏫 班级管理</h2>
         <el-button type="primary" @click="openAddForm">添加班级</el-button>
       </div>
-      <el-table :data="classes" :loading="loading" border>
+      <el-table :data="classes" v-loading="loading" border>
         <el-table-column prop="className" label="班级名称" />
         <el-table-column prop="grade" label="年级" />
         <el-table-column label="所属学校" :formatter="(row) => row.school?.name || ''" />
@@ -552,7 +578,7 @@ const StudentPanel = {
       }
       loading.value = true
       try {
-        const res = await app.config.globalProperties.$api.get(`/students/student-id/${searchStudentId.value}`)
+        const res = await app.config.globalProperties.$api.get(`/students/studentId/${searchStudentId.value}`)
         students.value = res.data.data ? [res.data.data] : []
       } catch (e) {
         students.value = []
@@ -592,7 +618,7 @@ const StudentPanel = {
           await app.config.globalProperties.$api.put(`/students/${currentStudent.id}`, currentStudent)
           ElMessage.success('修改成功')
         } else {
-          await app.config.globalProperties.$api.post(`/students?classId=${currentStudent.classId}`, currentStudent)
+          await app.config.globalProperties.$api.post('/students', currentStudent)
           ElMessage.success('添加成功')
         }
         showForm.value = false
@@ -609,9 +635,9 @@ const StudentPanel = {
           ElMessage.success('删除成功')
           loadStudents()
         } catch (e) {
-          ElMessage.error('删除失败')
+          ElMessage.error(e.response?.data?.message || '删除失败')
         }
-      })
+      }).catch(() => {})
     }
 
     onMounted(() => {
@@ -639,7 +665,7 @@ const StudentPanel = {
         <el-button @click="searchStudents">搜索</el-button>
         <el-button @click="searchStudentId=''; loadStudents()">重置</el-button>
       </div>
-      <el-table :data="students" :loading="loading" border>
+      <el-table :data="students" v-loading="loading" border>
         <el-table-column prop="studentId" label="学号" />
         <el-table-column prop="name" label="姓名" />
         <el-table-column prop="gender" label="性别" />
@@ -791,9 +817,9 @@ const ParentPanel = {
           ElMessage.success('解绑成功')
           loadParents()
         } catch (e) {
-          ElMessage.error('解绑失败')
+          ElMessage.error(e.response?.data?.message || '解绑失败')
         }
-      })
+      }).catch(() => {})
     }
 
     const deleteParent = (id) => {
@@ -803,9 +829,9 @@ const ParentPanel = {
           ElMessage.success('删除成功')
           loadParents()
         } catch (e) {
-          ElMessage.error('删除失败')
+          ElMessage.error(e.response?.data?.message || '删除失败')
         }
-      })
+      }).catch(() => {})
     }
 
     onMounted(() => {
@@ -825,7 +851,7 @@ const ParentPanel = {
         <h2>👨‍👩‍👧 家长管理</h2>
         <el-button type="primary" @click="openAddForm">添加家长</el-button>
       </div>
-      <el-table :data="parents" :loading="loading" border>
+      <el-table :data="parents" v-loading="loading" border>
         <el-table-column prop="name" label="姓名" />
         <el-table-column prop="phone" label="手机号" />
         <el-table-column prop="relation" label="与学生关系" />
@@ -954,26 +980,27 @@ const DevicePanel = {
     const unbindDevice = (deviceId) => {
       ElMessageBox.confirm('确定要解绑该设备吗？', '提示', { type: 'warning' }).then(async () => {
         try {
-          await app.config.globalProperties.$api.post(`/devices/unbind/${deviceId}`)
+          await app.config.globalProperties.$api.post(`/devices/unbind?deviceId=${deviceId}`)
           ElMessage.success('解绑成功')
           loadDevices()
         } catch (e) {
-          ElMessage.error('解绑失败')
+          ElMessage.error(e.response?.data?.message || '解绑失败')
         }
-      })
+      }).catch(() => {})
     }
 
     const registerDevice = async () => {
-      ElPrompt.prompt('请输入设备ID', '注册设备', {
+      ElMessageBox.prompt('请输入设备ID', '注册设备', {
         confirmButtonText: '确定',
         cancelButtonText: '取消'
-      }).then(async (deviceId) => {
+      }).then(async ({ value }) => {
+        const deviceId = (value || '').trim()
         if (!deviceId) {
           ElMessage.warning('请输入设备ID')
           return
         }
         try {
-          await app.config.globalProperties.$api.post(`/devices/register/${deviceId}`)
+          await app.config.globalProperties.$api.post('/devices/register', { deviceId })
           ElMessage.success('注册成功')
           loadDevices()
         } catch (e) {
@@ -982,10 +1009,14 @@ const DevicePanel = {
       }).catch(() => {})
     }
 
+    let refreshTimer = null
     onMounted(() => {
       loadDevices()
       loadStudents()
-      setInterval(loadDevices, 30000)
+      refreshTimer = setInterval(loadDevices, 30000)
+    })
+    onUnmounted(() => {
+      if (refreshTimer) clearInterval(refreshTimer)
     })
 
     return { 
@@ -1002,7 +1033,7 @@ const DevicePanel = {
           <el-button type="success" @click="registerDevice">注册设备</el-button>
         </div>
       </div>
-      <el-table :data="devices" :loading="loading" border>
+      <el-table :data="devices" v-loading="loading" border>
         <el-table-column prop="deviceId" label="设备ID" />
         <el-table-column prop="deviceName" label="设备名称" />
         <el-table-column prop="deviceModel" label="设备型号" />
@@ -1089,7 +1120,8 @@ const HealthPanel = {
           const res = await app.config.globalProperties.$api.get(`/health/student/${selectedStudentId.value}/recent?limit=50`)
           healthData.value = res.data.data
         } else {
-          healthData.value = []
+          const res = await app.config.globalProperties.$api.get('/health/page?page=0&size=50')
+          healthData.value = res.data.data
         }
       } catch (e) {
         console.error(e)
@@ -1118,7 +1150,7 @@ const HealthPanel = {
         await app.config.globalProperties.$api.post('/health/upload', uploadData)
         ElMessage.success('上传成功')
         showUploadForm.value = false
-        if (selectedStudentId.value === uploadData.studentId) {
+        if (!selectedStudentId.value || selectedStudentId.value === uploadData.studentId) {
           loadHealthData()
         }
       } catch (e) {
@@ -1151,6 +1183,7 @@ const HealthPanel = {
 
     onMounted(() => {
       loadStudents()
+      loadHealthData()
     })
 
     return { 
@@ -1170,11 +1203,7 @@ const HealthPanel = {
           <el-option v-for="s in students" :key="s.studentId" :label="s.name + '(' + s.studentId + ')'" :value="s.studentId" />
         </el-select>
       </div>
-      <div v-if="!selectedStudentId" class="empty-state">
-        <div class="empty-icon">📊</div>
-        <p>请选择学生查看健康数据</p>
-      </div>
-      <el-table v-else :data="healthData" :loading="loading" border>
+      <el-table v-loading="loading" :data="healthData" border empty-text="暂无健康数据">
         <el-table-column prop="deviceId" label="设备ID" />
         <el-table-column prop="studentId" label="学号" />
         <el-table-column prop="studentName" label="姓名" />
@@ -1200,9 +1229,6 @@ const HealthPanel = {
           </el-form-item>
           <el-form-item label="学号">
             <el-input v-model="uploadData.studentId" />
-          </el-form-item>
-          <el-form-item label="学生姓名">
-            <el-input v-model="uploadData.studentName" />
           </el-form-item>
           <el-form-item label="心率">
             <el-input v-model.number="uploadData.heartRate" type="number" />
@@ -1241,6 +1267,9 @@ const AlertPanel = {
         if (filterLevel.value === 'all') {
           const res = await app.config.globalProperties.$api.get('/alerts/unprocessed')
           alerts.value = res.data.data
+        } else if (filterLevel.value === 'processed') {
+          const res = await app.config.globalProperties.$api.get('/alerts/processed')
+          alerts.value = res.data.data
         } else {
           const res = await app.config.globalProperties.$api.get(`/alerts/level/${filterLevel.value}`)
           alerts.value = res.data.data
@@ -1252,12 +1281,13 @@ const AlertPanel = {
     }
 
     const processAlert = (id) => {
-      ElPrompt.prompt('请输入处理备注', '处理预警', {
+      ElMessageBox.prompt('请输入处理备注', '处理预警', {
         confirmButtonText: '确定',
         cancelButtonText: '取消'
-      }).then(async (note) => {
+      }).then(async ({ value }) => {
+        const note = (value || '').trim()
         try {
-          await app.config.globalProperties.$api.put(`/alerts/${id}/process?processedBy=admin&note=${encodeURIComponent(note || '')}`)
+          await app.config.globalProperties.$api.put(`/alerts/${id}/process?note=${encodeURIComponent(note)}`)
           ElMessage.success('处理成功')
           loadAlerts()
         } catch (e) {
@@ -1270,9 +1300,13 @@ const AlertPanel = {
       return level === 'HIGH' ? 'alert-high' : 'alert-medium'
     }
 
+    let refreshTimer = null
     onMounted(() => {
       loadAlerts()
-      setInterval(loadAlerts, 30000)
+      refreshTimer = setInterval(loadAlerts, 30000)
+    })
+    onUnmounted(() => {
+      if (refreshTimer) clearInterval(refreshTimer)
     })
 
     return { alerts, loading, filterLevel, loadAlerts, processAlert, getLevelClass }
@@ -1282,7 +1316,8 @@ const AlertPanel = {
       <div class="panel-header">
         <h2>⚠️ 异常预警</h2>
         <el-select v-model="filterLevel" @change="loadAlerts">
-          <el-option value="all" label="全部级别" />
+          <el-option value="all" label="全部待处理" />
+          <el-option value="processed" label="已处理" />
           <el-option value="HIGH" label="高危" />
           <el-option value="MEDIUM" label="中危" />
         </el-select>
@@ -1290,7 +1325,7 @@ const AlertPanel = {
       <div class="alert-summary">
         <div class="summary-item">
           <span class="summary-value">{{ alerts.length }}</span>
-          <span class="summary-label">待处理预警</span>
+          <span class="summary-label">当前列表预警</span>
         </div>
         <div class="summary-item alert-high">
           <span class="summary-value">{{ alerts.filter(a => a.alertLevel === 'HIGH').length }}</span>
@@ -1301,11 +1336,7 @@ const AlertPanel = {
           <span class="summary-label">中危预警</span>
         </div>
       </div>
-      <div v-if="!alerts.length" class="empty-state">
-        <div class="empty-icon">✅</div>
-        <p>暂无异常预警</p>
-      </div>
-      <el-table v-else :data="alerts" :loading="loading" border>
+      <el-table v-loading="loading" :data="alerts" border empty-text="暂无异常预警">
         <el-table-column prop="studentId" label="学号" />
         <el-table-column prop="studentName" label="姓名" />
         <el-table-column prop="className" label="班级" />
@@ -1321,9 +1352,19 @@ const AlertPanel = {
         <el-table-column prop="heartRate" label="心率" />
         <el-table-column prop="temperature" label="体温" />
         <el-table-column prop="alertTime" label="预警时间" />
+        <el-table-column label="状态">
+          <template #default="scope">
+            <el-tag :type="scope.row.processed ? 'info' : 'warning'">
+              {{ scope.row.processed ? '已处理' : '待处理' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="processedBy" label="处理人" />
+        <el-table-column prop="processedTime" label="处理时间" />
         <el-table-column label="操作">
           <template #default="scope">
-            <el-button size="small" type="success" @click="processAlert(scope.row.id)">处理</el-button>
+            <el-button v-if="!scope.row.processed" size="small" type="success" @click="processAlert(scope.row.id)">处理</el-button>
+            <span v-else class="processed-text">已完成</span>
           </template>
         </el-table-column>
       </el-table>
@@ -1341,10 +1382,10 @@ const UserPanel = {
       id: null,
       username: '',
       password: '',
-      realName: '',
+      name: '',
       phone: '',
       email: '',
-      role: 'ADMIN',
+      role: 'admin',
       enabled: true
     })
     const changePasswordData = reactive({
@@ -1373,7 +1414,7 @@ const UserPanel = {
       currentUser.id = null
       currentUser.username = ''
       currentUser.password = ''
-      currentUser.realName = ''
+      currentUser.name = ''
       currentUser.phone = ''
       currentUser.email = ''
       currentUser.role = 'admin'
@@ -1385,7 +1426,7 @@ const UserPanel = {
       currentUser.id = user.id
       currentUser.username = user.username
       currentUser.password = ''
-      currentUser.realName = user.realName
+      currentUser.name = user.name
       currentUser.phone = user.phone
       currentUser.email = user.email
       currentUser.role = user.role
@@ -1430,9 +1471,9 @@ const UserPanel = {
           ElMessage.success('删除成功')
           loadUsers()
         } catch (e) {
-          ElMessage.error('删除失败')
+          ElMessage.error(e.response?.data?.message || '删除失败')
         }
-      })
+      }).catch(() => {})
     }
 
     const changePassword = async () => {
@@ -1441,7 +1482,7 @@ const UserPanel = {
         return
       }
       try {
-        await app.config.globalProperties.$api.post(`/users/${changePasswordData.userId}/password`, { password: changePasswordData.password })
+        await app.config.globalProperties.$api.put(`/users/${changePasswordData.userId}/password`, { newPassword: changePasswordData.password })
         ElMessage.success('密码修改成功')
         showPasswordForm.value = false
       } catch (e) {
@@ -1451,7 +1492,7 @@ const UserPanel = {
 
     const toggleEnable = async (user) => {
       try {
-        await app.config.globalProperties.$api.put(`/users/${user.id}/enable`, { enabled: !user.enabled })
+        await app.config.globalProperties.$api.put(`/users/${user.id}/toggle`)
         user.enabled = !user.enabled
         ElMessage.success(user.enabled ? '用户已启用' : '用户已禁用')
       } catch (e) {
@@ -1491,9 +1532,9 @@ const UserPanel = {
         <h2>👤 账号管理</h2>
         <el-button type="primary" @click="openAddForm">添加账号</el-button>
       </div>
-      <el-table :data="users" :loading="loading" border>
+      <el-table :data="users" v-loading="loading" border>
         <el-table-column prop="username" label="用户名" />
-        <el-table-column prop="realName" label="真实姓名" />
+        <el-table-column prop="name" label="真实姓名" />
         <el-table-column prop="phone" label="手机号" />
         <el-table-column prop="email" label="邮箱" />
         <el-table-column prop="role" label="角色">
@@ -1532,7 +1573,7 @@ const UserPanel = {
             <el-input v-model="currentUser.password" type="password" />
           </el-form-item>
           <el-form-item label="真实姓名">
-            <el-input v-model="currentUser.realName" />
+            <el-input v-model="currentUser.name" />
           </el-form-item>
           <el-form-item label="手机号">
             <el-input v-model="currentUser.phone" />

@@ -1,6 +1,8 @@
 package org.example.controller;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import org.example.dto.ApiResponse;
 import org.example.dto.HealthDataDTO;
 import org.example.dto.BraceletDataDTO;
@@ -10,12 +12,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.validation.annotation.Validated;
 
 import java.util.List;
 import java.util.Map;
 
 @RestController
 @RequestMapping("/api/health")
+@Validated
 public class HealthDataController {
 
     private static final Logger log = LoggerFactory.getLogger(HealthDataController.class);
@@ -46,6 +50,15 @@ public class HealthDataController {
         return ApiResponse.success(healthDataService.getStudentHealthData(studentId));
     }
 
+    @GetMapping("/student/{studentId}/recent")
+    public ApiResponse<List<HealthData>> getRecentStudentData(
+            @PathVariable String studentId,
+            @RequestParam(defaultValue = "50") @Min(value = 1, message = "数量不能小于1")
+            @Max(value = 500, message = "数量不能超过500") Integer limit) {
+        log.debug("获取学生最近健康数据, 学号: {}, limit: {}", studentId, limit);
+        return ApiResponse.success(healthDataService.getRecentHealthData(studentId, limit));
+    }
+
     @GetMapping("/summary/{studentId}")
     public ApiResponse<Map<String, Object>> getStudentSummary(@PathVariable String studentId) {
         log.debug("获取学生健康摘要, 学号: {}", studentId);
@@ -54,8 +67,9 @@ public class HealthDataController {
 
     @GetMapping("/page")
     public ApiResponse<List<HealthData>> getDataByPage(
-            @RequestParam(defaultValue = "0") Integer page,
-            @RequestParam(defaultValue = "20") Integer size) {
+            @RequestParam(defaultValue = "0") @Min(value = 0, message = "页码不能小于0") Integer page,
+            @RequestParam(defaultValue = "20") @Min(value = 1, message = "每页数量不能小于1")
+            @Max(value = 100, message = "每页数量不能超过100") Integer size) {
         log.debug("分页获取健康数据, page: {}, size: {}", page, size);
         return ApiResponse.success(healthDataService.getHealthDataByPage(page, size));
     }
@@ -63,8 +77,9 @@ public class HealthDataController {
     @GetMapping("/student/{studentId}/page")
     public ApiResponse<List<HealthData>> getStudentDataByPage(
             @PathVariable String studentId,
-            @RequestParam(defaultValue = "0") Integer page,
-            @RequestParam(defaultValue = "20") Integer size) {
+            @RequestParam(defaultValue = "0") @Min(value = 0, message = "页码不能小于0") Integer page,
+            @RequestParam(defaultValue = "20") @Min(value = 1, message = "每页数量不能小于1")
+            @Max(value = 100, message = "每页数量不能超过100") Integer size) {
         log.debug("分页获取学生健康数据, 学号: {}, page: {}, size: {}", studentId, page, size);
         return ApiResponse.success(healthDataService.getStudentHealthDataByPage(studentId, page, size));
     }

@@ -43,7 +43,7 @@ public class DeviceServiceImpl implements DeviceService {
     @Override
     public Device bindDeviceToStudent(String deviceId, Long studentId) {
         log.debug("绑定设备: {} 到学生: {}", deviceId, studentId);
-        Device device = deviceRepository.findByDeviceId(deviceId)
+        Device device = deviceRepository.findByDeviceIdWithStudent(deviceId)
             .orElseGet(() -> {
                 Device newDevice = new Device();
                 newDevice.setDeviceId(deviceId);
@@ -57,7 +57,11 @@ public class DeviceServiceImpl implements DeviceService {
         Student student = studentRepository.findById(studentId)
             .orElseThrow(() -> new RuntimeException("学生不存在"));
 
-        if (deviceRepository.findByStudentId(studentId).isPresent()) {
+        Optional<Device> studentDevice = deviceRepository.findByStudentId(studentId);
+        if (studentDevice.isPresent()) {
+            if (studentDevice.get().getDeviceId().equals(deviceId)) {
+                return studentDevice.get();
+            }
             throw new RuntimeException("该学生已绑定其他设备");
         }
 
@@ -69,7 +73,7 @@ public class DeviceServiceImpl implements DeviceService {
     @Override
     public Device unbindDevice(String deviceId) {
         log.debug("解绑设备: {}", deviceId);
-        Device device = deviceRepository.findByDeviceId(deviceId)
+        Device device = deviceRepository.findByDeviceIdWithStudent(deviceId)
             .orElseThrow(() -> new RuntimeException("设备不存在"));
         device.setStudent(null);
         device.setStatus("OFFLINE");
@@ -91,7 +95,10 @@ public class DeviceServiceImpl implements DeviceService {
     @Override
     public Device updateDeviceStatus(String deviceId, String status) {
         log.debug("更新设备状态: {}, status: {}", deviceId, status);
-        Device device = deviceRepository.findByDeviceId(deviceId)
+        if (!"ONLINE".equals(status) && !"OFFLINE".equals(status)) {
+            throw new IllegalArgumentException("设备状态只能为ONLINE或OFFLINE");
+        }
+        Device device = deviceRepository.findByDeviceIdWithStudent(deviceId)
             .orElseThrow(() -> new RuntimeException("设备不存在"));
         device.setStatus(status);
         if ("ONLINE".equals(status)) {
@@ -103,7 +110,10 @@ public class DeviceServiceImpl implements DeviceService {
     @Override
     public Device updateDeviceBattery(String deviceId, Integer battery) {
         log.debug("更新设备电量: {}, battery: {}", deviceId, battery);
-        Device device = deviceRepository.findByDeviceId(deviceId)
+        if (battery == null || battery < 0 || battery > 100) {
+            throw new IllegalArgumentException("设备电量必须在0-100之间");
+        }
+        Device device = deviceRepository.findByDeviceIdWithStudent(deviceId)
             .orElseThrow(() -> new RuntimeException("设备不存在"));
         device.setBattery(battery);
         return deviceRepository.save(device);
@@ -142,10 +152,13 @@ public class DeviceServiceImpl implements DeviceService {
         log.debug("检查离线设备");
         LocalDateTime fiveMinutesAgo = LocalDateTime.now().minusMinutes(5);
         List<Device> devices = deviceRepository.findOfflineDevices(fiveMinutesAgo);
+        if (devices.isEmpty()) {
+            return;
+        }
         for (Device device : devices) {
             device.setStatus("OFFLINE");
-            deviceRepository.save(device);
             log.info("设备离线: {}", device.getDeviceId());
         }
+        deviceRepository.saveAll(devices);
     }
 }

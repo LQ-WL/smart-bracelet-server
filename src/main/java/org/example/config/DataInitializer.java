@@ -8,10 +8,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Component
 public class DataInitializer implements CommandLineRunner {
@@ -40,17 +47,23 @@ public class DataInitializer implements CommandLineRunner {
     private SystemUserRepository systemUserRepository;
 
     @Autowired
+    private AnomalyAlertRepository anomalyAlertRepository;
+
+    @Autowired
     private BCryptPasswordEncoder passwordEncoder;
 
     @Override
+    @Transactional
     public void run(String... args) throws Exception {
         initializeUsers();
+        normalizeUserRoles();
         initializeSchools();
         initializeClasses();
         initializeStudents();
         initializeParents();
         initializeDevices();
         initializeHealthData();
+        initializeAlerts();
     }
 
     private void initializeUsers() {
@@ -73,7 +86,7 @@ public class DataInitializer implements CommandLineRunner {
             teacher.setName("王老师");
             teacher.setPhone("13900139000");
             teacher.setEmail("teacher@example.com");
-            teacher.setRole("TEACHER");
+            teacher.setRole("teacher");
             teacher.setEnabled(true);
             systemUserRepository.save(teacher);
 
@@ -88,6 +101,21 @@ public class DataInitializer implements CommandLineRunner {
             systemUserRepository.save(schoolAdmin);
 
             log.info("用户数据初始化完成");
+        }
+    }
+
+    private void normalizeUserRoles() {
+        boolean changed = false;
+        for (SystemUser user : systemUserRepository.findAll()) {
+            String role = user.getRole();
+            if (role != null && !role.equals(role.toLowerCase(Locale.ROOT))) {
+                user.setRole(role.toLowerCase(Locale.ROOT));
+                systemUserRepository.save(user);
+                changed = true;
+            }
+        }
+        if (changed) {
+            log.info("已统一用户角色名称大小写");
         }
     }
 
@@ -316,11 +344,15 @@ public class DataInitializer implements CommandLineRunner {
                                   "DEVICE002", "DEVICE003", "DEVICE004", "DEVICE001", "DEVICE002",
                                   "DEVICE003", "DEVICE004", "DEVICE001", "DEVICE002", "DEVICE003"};
 
+            Map<String, Student> studentMap = studentRepository.findAll().stream()
+                .collect(Collectors.toMap(Student::getStudentId, Function.identity(), (first, second) -> first));
+
             for (int i = 0; i < healthRecords.length; i++) {
                 HealthData data = new HealthData();
                 data.setDeviceId(deviceIds[i]);
                 data.setStudentId(studentIds[i]);
-                data.setStudentName(getStudentName(studentIds[i]));
+                Student student = studentMap.get(studentIds[i]);
+                data.setStudentName(student != null ? student.getName() : "未知");
                 data.setHeartRate(healthRecords[i][0]);
                 data.setTemperature(healthRecords[i][1] / 10.0);
                 data.setSteps(healthRecords[i][2]);
@@ -334,9 +366,76 @@ public class DataInitializer implements CommandLineRunner {
         }
     }
 
-    private String getStudentName(String studentId) {
-        return studentRepository.findByStudentId(studentId)
-            .map(Student::getName)
-            .orElse("未知");
+    private void initializeAlerts() {
+        if (anomalyAlertRepository.count() > 0) {
+            return;
+        }
+        List<HealthData> allHealthData = healthDataRepository.findAll();
+        if (allHealthData.isEmpty()) {
+            return;
+        }
+
+        Map<String, Student> studentMap = studentRepository.findAll().stream()
+            .collect(Collectors.toMap(Student::getStudentId, Function.identity(), (first, second) -> first));
+
+        int created = 0;
+        for (HealthData data : allHealthData) {
+            List<String> messages = new ArrayList<>();
+            List<String> types = new ArrayList<>();
+            String level = null;
+
+            if (data.getHeartRate() != null) {
+                if (data.getHeartRate() > 150 || data.getHeartRate() < 40) {
+                    messages.add("心率异常: " + data.getHeartRate() + " bpm");
+                    level = "HIGH";
+                } else if (data.getHeartRate() > 120 || data.getHeartRate() < 50) {
+                    messages.add("心率异常: " + data.getHeartRate() + " bpm");
+                    if (!"HIGH".equals(level)) {
+                        level = "MEDIUM";
+                    }
+                }
+                if (data.getHeartRate() > 120 || data.getHeartRate() < 50) {
+                    types.add("心率异常");
+                }
+            }
+
+            if (data.getTemperature() != null) {
+                if (data.getTemperature() > 38.0 || data.getTemperature() < 35.0) {
+                    messages.add("体温异常: " + data.getTemperature() + " °C");
+                    level = "HIGH";
+                } else if (data.getTemperature() > 37.5 || data.getTemperature() < 35.5) {
+                    messages.add("体温异常: " + data.getTemperature() + " °C");
+                    if (!"HIGH".equals(level)) {
+                        level = "MEDIUM";
+                    }
+                }
+                if (data.getTemperature() > 37.5 || data.getTemperature() < 35.5) {
+                    types.add("体温异常");
+                }
+            }
+
+            if (messages.isEmpty()) {
+                continue;
+            }
+
+            Student student = studentMap.get(data.getStudentId());
+            AnomalyAlert alert = new AnomalyAlert();
+            alert.setStudentId(data.getStudentId());
+            alert.setStudentName(student != null ? student.getName() : data.getStudentName());
+            if (student != null && student.getClassInfo() != null) {
+                alert.setClassName(student.getClassInfo().getClassName());
+            }
+            alert.setAlertType(String.join(",", types));
+            alert.setAlertMessage(String.join("；", messages));
+            alert.setAlertLevel(level);
+            alert.setHeartRate(data.getHeartRate());
+            alert.setTemperature(data.getTemperature());
+            alert.setSteps(data.getSteps());
+            alert.setAlertTime(data.getDataTime());
+            alert.setProcessed(false);
+            anomalyAlertRepository.save(alert);
+            created++;
+        }
+        log.info("初始化 {} 条异常预警", created);
     }
 }

@@ -46,7 +46,7 @@ public class ParentServiceImpl implements ParentService {
     @Override
     public Parent updateParentFromDTO(Long id, ParentDTO dto) {
         log.debug("更新家长, ID: {}", id);
-        Parent parent = parentRepository.findById(id)
+        Parent parent = parentRepository.findByIdWithStudents(id)
             .orElseThrow(() -> new RuntimeException("家长不存在"));
         parent.setName(dto.getName());
         parent.setPhone(dto.getPhone());
@@ -104,9 +104,9 @@ public class ParentServiceImpl implements ParentService {
     @Override
     public Parent addStudentToParent(Long parentId, Long studentId) {
         log.debug("添加学生到家长, parentId: {}, studentId: {}", parentId, studentId);
-        Parent parent = parentRepository.findById(parentId)
+        Parent parent = parentRepository.findByIdWithStudents(parentId)
             .orElseThrow(() -> new RuntimeException("家长不存在"));
-        Student student = studentRepository.findById(studentId)
+        Student student = studentRepository.findByIdWithClassInfo(studentId)
             .orElseThrow(() -> new RuntimeException("学生不存在"));
         parent.getStudents().add(student);
         return parentRepository.save(parent);
@@ -115,7 +115,7 @@ public class ParentServiceImpl implements ParentService {
     @Override
     public Parent removeStudentFromParent(Long parentId, Long studentId) {
         log.debug("从家长移除学生, parentId: {}, studentId: {}", parentId, studentId);
-        Parent parent = parentRepository.findById(parentId)
+        Parent parent = parentRepository.findByIdWithStudents(parentId)
             .orElseThrow(() -> new RuntimeException("家长不存在"));
         parent.getStudents().removeIf(s -> s.getId().equals(studentId));
         return parentRepository.save(parent);

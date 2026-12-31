@@ -31,10 +31,22 @@ public class AnomalyAlertController {
         return ApiResponse.success(anomalyAlertService.getUnprocessedAlerts());
     }
 
+    @GetMapping("/processed")
+    public ApiResponse<List<AnomalyAlert>> getProcessedAlerts() {
+        log.debug("获取已处理预警列表");
+        return ApiResponse.success(anomalyAlertService.getProcessedAlerts());
+    }
+
     @GetMapping("/student/{studentId}")
     public ApiResponse<List<AnomalyAlert>> getStudentAlerts(@PathVariable String studentId) {
         log.debug("获取学生预警列表, 学号: {}", studentId);
         return ApiResponse.success(anomalyAlertService.getAlertsByStudentId(studentId));
+    }
+
+    @GetMapping("/level/{level}")
+    public ApiResponse<List<AnomalyAlert>> getAlertsByLevel(@PathVariable String level) {
+        log.debug("获取级别预警列表, 级别: {}", level);
+        return ApiResponse.success(anomalyAlertService.getAlertsByLevel(level));
     }
 
     @GetMapping("/{id}")
@@ -46,9 +58,13 @@ public class AnomalyAlertController {
     }
 
     @PutMapping("/{id}/process")
-    public ApiResponse<Void> processAlert(@PathVariable Long id) {
+    public ApiResponse<Void> processAlert(
+            @PathVariable Long id,
+            @RequestParam(required = false) String note,
+            org.springframework.security.core.Authentication authentication) {
         log.info("处理预警, ID: {}", id);
-        anomalyAlertService.processAlert(id);
+        String processedBy = authentication != null ? authentication.getName() : "system";
+        anomalyAlertService.processAlert(id, processedBy, note);
         log.info("预警处理成功, ID: {}", id);
         return ApiResponse.success("预警处理成功", null);
     }

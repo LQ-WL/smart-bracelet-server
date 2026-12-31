@@ -11,6 +11,7 @@ import java.util.List;
 @Repository
 public interface AnomalyAlertRepository extends JpaRepository<AnomalyAlert, Long> {
     List<AnomalyAlert> findByProcessedFalseOrderByAlertTimeDesc();
+    List<AnomalyAlert> findByProcessedTrueOrderByAlertTimeDesc();
     List<AnomalyAlert> findByStudentIdOrderByAlertTimeDesc(String studentId);
     List<AnomalyAlert> findByAlertLevelAndProcessedFalse(String alertLevel);
 
@@ -27,4 +28,6 @@ public interface AnomalyAlertRepository extends JpaRepository<AnomalyAlert, Long
     Long countUnprocessedAlertsByLevel(@Param("level") String level);
 
     List<AnomalyAlert> findByClassNameAndProcessedFalseOrderByAlertTimeDesc(String className);
+
+    long countByAlertTimeBetween(LocalDateTime startTime, LocalDateTime endTime);
 }

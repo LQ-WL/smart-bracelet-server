@@ -17,6 +17,12 @@ public interface DeviceRepository extends JpaRepository<Device, Long> {
     List<Device> findByStatus(String status);
     List<Device> findByStudentIsNotNull();
 
+    long countByStatus(String status);
+    long countByStudentClassInfoId(Long classId);
+    long countByStatusAndStudentClassInfoId(String status, Long classId);
+    long countByStudentClassInfoSchoolId(Long schoolId);
+    long countByStatusAndStudentClassInfoSchoolId(String status, Long schoolId);
+
     @Query("SELECT d FROM Device d WHERE d.lastOnlineTime < :time AND d.status = 'ONLINE'")
     List<Device> findOfflineDevices(@Param("time") LocalDateTime time);
 

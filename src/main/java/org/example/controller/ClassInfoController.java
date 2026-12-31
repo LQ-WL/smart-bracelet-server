@@ -1,6 +1,8 @@
 package org.example.controller;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import org.example.dto.ApiResponse;
 import org.example.dto.ClassInfoDTO;
 import org.example.entity.ClassInfo;
@@ -10,11 +12,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.validation.annotation.Validated;
 
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/classes")
+@Validated
 public class ClassInfoController {
 
     private static final Logger log = LoggerFactory.getLogger(ClassInfoController.class);
@@ -68,8 +72,9 @@ public class ClassInfoController {
 
     @GetMapping("/page")
     public ApiResponse<PageDTO<ClassInfo>> getClassesByPage(
-            @RequestParam(defaultValue = "0") Integer page,
-            @RequestParam(defaultValue = "10") Integer size) {
+            @RequestParam(defaultValue = "0") @Min(value = 0, message = "页码不能小于0") Integer page,
+            @RequestParam(defaultValue = "10") @Min(value = 1, message = "每页数量不能小于1")
+            @Max(value = 100, message = "每页数量不能超过100") Integer size) {
         log.debug("分页获取班级, page: {}, size: {}", page, size);
         return ApiResponse.success(classInfoService.getClassesByPage(page, size));
     }

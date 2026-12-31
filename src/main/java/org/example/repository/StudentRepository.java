@@ -1,6 +1,9 @@
 package org.example.repository;
 
 import org.example.entity.Student;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -14,6 +17,15 @@ public interface StudentRepository extends JpaRepository<Student, Long> {
     List<Student> findByClassInfoId(Long classId);
     List<Student> findByClassInfoIdAndEnabledTrue(Long classId);
     List<Student> findByParentPhone(String parentPhone);
+
+    long countByClassInfoId(Long classId);
+
+    long countByClassInfoIdAndEnabledTrue(Long classId);
+
+    long countByClassInfoSchoolId(Long schoolId);
+
+    @EntityGraph(attributePaths = {"classInfo", "classInfo.school"})
+    Page<Student> findByEnabledTrue(Pageable pageable);
 
     @Query("SELECT s FROM Student s WHERE s.classInfo.id = :classId AND s.enabled = true")
     List<Student> findAllEnabledByClassId(@Param("classId") Long classId);
